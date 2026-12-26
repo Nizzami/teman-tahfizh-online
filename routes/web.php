@@ -37,6 +37,7 @@ Route::prefix('admin')->name('admin.')->controller(AdminController::class)->grou
     Route::post('/setoran-hafalan', 'storeSetoran')->name('setoran.store');
     Route::get('/murajaah', 'murajaah')->name('murajaah');
     Route::post('/murajaah', 'storeMurajaah')->name('murajaah.store');
+    Route::post('/murajaah', 'storeMurajaah')->name('murajaah.store');
     Route::get('/jadwal', 'jadwal')->name('jadwal');
     Route::get('/laporan', 'laporan')->name('laporan');
     Route::get('/pengaturan', 'pengaturan')->name('pengaturan');
@@ -49,9 +50,12 @@ Route::prefix('guru')->name('guru.')->middleware('guru.auth')->controller(\App\H
     Route::get('/setoran-hafalan', 'setoran')->name('setoran');
     Route::post('/setoran-hafalan', 'storeSetoran')->name('setoran.store');
     Route::get('/murajaah', 'murajaah')->name('murajaah');
+    Route::post('/murajaah', 'storeMurajaah')->name('murajaah.store');
     Route::get('/target-hafalan', 'target')->name('target');
+    Route::post('/target-hafalan', 'storeTarget')->name('target.store');
 });
 
 Route::get('/admin/dashboard/santri-aktif', [\App\Http\Controllers\AdminController::class, 'realtimeSantriAktif'])->name('admin.dashboard.santri-aktif');
 
 Route::get('/admin/dashboard/guru-musyrif', [\App\Http\Controllers\AdminController::class, 'realtimeGuruMusyrif'])->name('admin.dashboard.guru-musyrif');
+

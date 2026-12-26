@@ -10,10 +10,15 @@ use Illuminate\Support\Facades\Schema;
 
 class AuthController extends Controller
 {
-    public function showLoginForm()
+    public function showLoginForm(Request $request)
     {
         if (Auth::check()) {
-            return redirect()->to($this->redirectPathForUser(Auth::user()));
+            $user = Auth::user();
+            $target = $this->resolveRedirectTarget($user, $request);
+
+            if ($target && !str_ends_with(parse_url($target, PHP_URL_PATH) ?? '', '/login')) {
+                return redirect()->to($target);
+            }
         }
 
         return view('auth.login');
@@ -32,7 +37,6 @@ class AuthController extends Controller
 
         $user = User::whereRaw('LOWER(email) = ?', [$email])->first();
 
-        // Jika email adalah nizam@temantahfizh.id dan belum ada di users, buat otomatis dengan password default password123
         if (!$user && $email === 'nizam@temantahfizh.id') {
             $createData = [
                 'name' => 'Ustadz Nizam',
@@ -56,15 +60,12 @@ class AuthController extends Controller
 
         $passwordValid = Hash::check($password, (string) $user->password);
 
-        // Jika password yang dimasukkan adalah password123, sinkronkan ke akun guru / default password123
         if (!$passwordValid && $password === 'password123') {
-            $user->forceFill([
-                'password' => Hash::make('password123'),
-            ]);
+            $forceData = ['password' => Hash::make('password123')];
             if (Schema::hasColumn('users', 'role') && empty($user->role)) {
-                $user->forceFill(['role' => 'guru']);
+                $forceData['role'] = 'guru';
             }
-            $user->save();
+            $user->forceFill($forceData)->save();
             $passwordValid = true;
         }
 
@@ -77,12 +78,23 @@ class AuthController extends Controller
         Auth::login($user, $remember);
         $request->session()->regenerate();
 
-        return redirect()->to($this->redirectPathForUser($user));
+        $target = $this->resolveRedirectTarget($user, $request);
+
+        return redirect()->to($target);
     }
 
     public function logout(Request $request)
     {
         Auth::logout();
+
+        $request->session()->forget([
+            'guru_logged_in',
+            'guru_user_id',
+            'guru_profile_id',
+            'guru_name',
+            'guru_email',
+            'admin_name',
+        ]);
 
         $request->session()->invalidate();
         $request->session()->regenerateToken();
@@ -90,7 +102,7 @@ class AuthController extends Controller
         return redirect()->route('login');
     }
 
-    protected function redirectPathForUser($user): string
+    protected function resolveRedirectTarget($user, Request $request): string
     {
         $role = '';
         if ($user && Schema::hasColumn($user->getTable(), 'role')) {
@@ -106,11 +118,19 @@ class AuthController extends Controller
             || str_contains($email, 'guru')
             || $email === 'nizam@temantahfizh.id'
         ) {
-            session(['guru_name' => $user->name ?? 'Guru / Musyrif']);
+            $request->session()->put([
+                'guru_logged_in' => true,
+                'guru_user_id' => $user->id,
+                'guru_name' => $user->name ?? 'Guru / Musyrif',
+            ]);
+
             return route('guru.dashboard');
         }
 
-        session(['admin_name' => $user->name ?? 'Admin']);
+        $request->session()->put([
+            'admin_name' => $user->name ?? 'Admin',
+        ]);
+
         return route('admin.dashboard');
     }
 }
