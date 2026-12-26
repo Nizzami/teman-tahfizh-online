@@ -504,6 +504,23 @@ class AdminController extends Controller
             ->with('success', 'Kelas tahfizh baru berhasil dibuat.');
     }
 
+    public function updateKelas(Request $request, KelasTahfizh $kelas)
+    {
+        $validated = $request->validate([
+            'nama' => ['required', 'string', 'max:120'],
+            'program' => ['required', 'string', 'max:100'],
+            'guru_profile_id' => ['nullable', 'exists:guru_profiles,id'],
+            'kuota' => ['required', 'integer', 'min:1', 'max:200'],
+            'jadwal_ringkas' => ['nullable', 'string', 'max:150'],
+            'status' => ['nullable', 'in:Aktif,Penuh,Arsip'],
+        ]);
+
+        $kelas->update($validated);
+
+        return redirect()
+            ->route('admin.kelas')
+            ->with('success', 'Kelas tahfizh berhasil diperbarui.');
+    }
     public function alquran(Request $request)
     {
         $query = Surah::query();
@@ -546,60 +563,162 @@ class AdminController extends Controller
 
     public function target()
     {
-        $targets = TargetHafalan::with(['santriProfile.user', 'santriProfile.kelasTahfizh'])
-            ->latest()
-            ->get()
-            ->map(function ($t) {
-                return [
-                    'santri' => $t->santriProfile?->user?->name ?? 'Santri',
-                    'kelas' => $t->santriProfile?->kelasTahfizh?->nama ?? '-',
-                    'target_materi' => $t->target_materi,
-                    'periode' => $t->periode,
-                    'tenggat' => $t->tenggat?->format('d M Y') ?? '-',
-                    'realisasi' => $t->realisasi,
-                    'persen' => (int) $t->persen,
-                    'status' => $t->status,
-                ];
+        $santriList = \App\Models\SantriProfile::with(['user', 'kelasTahfizh'])
+            ->orderBy('id')
+            ->get();
+
+        $targetStorePath = storage_path('app/target_hafalan_bulanan.json');
+        $savedTargets = [];
+        if (file_exists($targetStorePath)) {
+            $decoded = json_decode((string) file_get_contents($targetStorePath), true);
+            if (is_array($decoded)) {
+                $savedTargets = $decoded;
+            }
+        }
+
+        $monthStart = now()->startOfMonth();
+        $monthEnd = now()->endOfMonth();
+        $periodeAktif = now()->translatedFormat('F Y');
+        $tenggatAktif = $monthEnd->format('d M Y');
+
+        $setoranBulanIni = collect();
+        if (class_exists(\App\Models\SetoranHafalan::class) && \Illuminate\Support\Facades\Schema::hasTable('setoran_hafalans')) {
+            $dateCol = \Illuminate\Support\Facades\Schema::hasColumn('setoran_hafalans', 'tanggal_setoran')
+                ? 'tanggal_setoran'
+                : (\Illuminate\Support\Facades\Schema::hasColumn('setoran_hafalans', 'waktu_setor') ? 'waktu_setor' : 'created_at');
+
+            $setoranBulanIni = \App\Models\SetoranHafalan::whereBetween($dateCol, [$monthStart, $monthEnd])->get();
+        }
+
+        $murajaahBulanIni = collect();
+        if (class_exists(\App\Models\Murajaah::class) && \Illuminate\Support\Facades\Schema::hasTable('murajaahs')) {
+            $mDateCol = \Illuminate\Support\Facades\Schema::hasColumn('murajaahs', 'waktu_murajaah') ? 'waktu_murajaah' : 'created_at';
+            $murajaahBulanIni = \App\Models\Murajaah::whereBetween($mDateCol, [$monthStart, $monthEnd])->get();
+        }
+
+        $targets = $santriList->map(function ($s) use ($savedTargets, $setoranBulanIni, $murajaahBulanIni, $periodeAktif, $tenggatAktif) {
+            $custom = $savedTargets[(string) $s->id] ?? [];
+
+            $targetHafalanJuz = $custom['target_hafalan_juz'] ?? '2 Juz';
+            $fokusHafalanBaru = $custom['fokus_hafalan_baru'] ?? ($s->capaian_label ?? 'Juz 29–30');
+            $targetMurajaahJuz = $custom['target_murajaah_juz'] ?? '5 Juz';
+            $daftarJuzMurajaah = $custom['daftar_juz_murajaah'] ?? 'Juz 30, Juz 29';
+            $frekuensiUlang = (int) ($custom['frekuensi_ulang_murajaah'] ?? 2);
+            $catatan = $custom['catatan'] ?? '';
+
+            $milikSetoran = $setoranBulanIni->where('santri_profile_id', $s->id);
+            $realisasiAyat = $milikSetoran->sum(function ($row) {
+                if (isset($row->jumlah_ayat) && (int) $row->jumlah_ayat > 0) {
+                    return (int) $row->jumlah_ayat;
+                }
+                if (isset($row->ayat_awal, $row->ayat_akhir) && (int) $row->ayat_akhir >= (int) $row->ayat_awal) {
+                    return ((int) $row->ayat_akhir - (int) $row->ayat_awal) + 1;
+                }
+                return 0;
             });
+
+            $jumlahMurajaahBulan = $murajaahBulanIni->where('santri_profile_id', $s->id)->count();
+
+            $angkaTargetHafalan = max(1, (int) preg_replace('/[^0-9]/', '', (string) $targetHafalanJuz));
+            $estimasiJuzSetoran = min($angkaTargetHafalan, (int) round($realisasiAyat / 20));
+            $persen = min(100, (int) round(($estimasiJuzSetoran / $angkaTargetHafalan) * 100));
+
+            if ($persen >= 100) {
+                $status = 'Tuntas';
+            } elseif ($persen >= 75) {
+                $status = 'On Track';
+            } else {
+                $status = 'Perlu Evaluasi';
+            }
+
+            return [
+                'santri_id' => $s->id,
+                'santri' => data_get($s, 'user.name') ?? ($s->nis ?? 'Santri #' . $s->id),
+                'kelas' => data_get($s, 'kelasTahfizh.nama') ?? '-',
+                'target_hafalan_juz' => $targetHafalanJuz,
+                'fokus_hafalan_baru' => $fokusHafalanBaru,
+                'target_murajaah_juz' => $targetMurajaahJuz,
+                'daftar_juz_murajaah' => $daftarJuzMurajaah,
+                'frekuensi_ulang_murajaah' => $frekuensiUlang,
+                'catatan' => $catatan,
+                'target_materi' => "{$targetHafalanJuz} ({$fokusHafalanBaru})",
+                'periode' => $periodeAktif,
+                'tenggat' => $tenggatAktif,
+                'realisasi' => "{$realisasiAyat} Ayat ({$milikSetoran->count()} setoran)",
+                'murajaah_info' => "{$targetMurajaahJuz} • {$daftarJuzMurajaah} ({$frekuensiUlang}x)",
+                'jumlah_murajaah' => $jumlahMurajaahBulan,
+                'persen' => $persen,
+                'status' => $status,
+            ];
+        });
 
         return view('admin.target.index', compact('targets'));
     }
 
     public function storeTarget(Request $request)
     {
+        $santriId = $request->input('santri_id');
+        if (empty($santriId) && $request->filled('santri_nama')) {
+            $namaBersih = trim((string) preg_replace('/\s*\(.*\)\s*$/', '', (string) $request->input('santri_nama')));
+            $santri = \App\Models\SantriProfile::whereHas('user', function ($q) use ($namaBersih) {
+                $q->where('name', $namaBersih);
+            })->first();
+            if ($santri) {
+                $santriId = $santri->id;
+            }
+        }
+
+        $request->merge(['santri_id' => $santriId]);
+
         $validated = $request->validate([
-            'santri_profile_id' => ['required', 'exists:santri_profiles,id'],
-            'periode' => ['required', 'string', 'max:100'],
-            'target_materi' => ['required', 'string', 'max:150'],
-            'tenggat' => ['nullable', 'date'],
-            'realisasi' => ['nullable', 'string', 'max:100'],
-            'persen' => ['nullable', 'integer', 'min:0', 'max:100'],
-            'status' => ['nullable', 'in:On Track,Tuntas,Perlu Evaluasi'],
+            'santri_id' => ['required', 'exists:santri_profiles,id'],
+            'target_hafalan_juz' => ['required', 'string', 'max:100'],
+            'fokus_hafalan_baru' => ['nullable', 'string', 'max:255'],
+            'target_murajaah_juz' => ['required', 'string', 'max:100'],
+            'daftar_juz_murajaah' => ['nullable', 'string', 'max:255'],
+            'frekuensi_ulang_murajaah' => ['nullable', 'integer', 'min:1'],
+            'catatan' => ['nullable', 'string', 'max:500'],
         ], [
-            'santri_profile_id.required' => 'Santri wajib dipilih.',
-            'santri_profile_id.exists' => 'Data santri tidak ditemukan.',
-            'periode.required' => 'Periode target wajib diisi.',
-            'target_materi.required' => 'Target surah atau juz wajib diisi.',
-            'persen.min' => 'Persentase ketercapaian minimal 0%.',
-            'persen.max' => 'Persentase ketercapaian maksimal 100%.',
+            'santri_id.required' => 'Santri wajib dipilih.',
+            'santri_id.exists' => 'Data santri tidak ditemukan.',
+            'target_hafalan_juz.required' => 'Target hafalan baru per bulan wajib diisi.',
+            'target_murajaah_juz.required' => 'Target murajaah per bulan wajib diisi.',
         ]);
 
-        $persen = (int) ($validated['persen'] ?? 0);
-        $status = $validated['status'] ?? ($persen >= 100 ? 'Tuntas' : ($persen >= 60 ? 'On Track' : 'Perlu Evaluasi'));
+        $targetStorePath = storage_path('app/target_hafalan_bulanan.json');
+        if (!is_dir(dirname($targetStorePath))) {
+            mkdir(dirname($targetStorePath), 0775, true);
+        }
 
-        TargetHafalan::create([
-            'santri_profile_id' => $validated['santri_profile_id'],
-            'periode' => $validated['periode'],
-            'target_materi' => $validated['target_materi'],
-            'tenggat' => $validated['tenggat'] ?? null,
-            'realisasi' => $validated['realisasi'] ?? '0 / Target',
-            'persen' => $persen,
-            'status' => $status,
+        $savedTargets = [];
+        if (file_exists($targetStorePath)) {
+            $decoded = json_decode((string) file_get_contents($targetStorePath), true);
+            if (is_array($decoded)) {
+                $savedTargets = $decoded;
+            }
+        }
+
+        $santriKey = (string) $validated['santri_id'];
+        $existing = $savedTargets[$santriKey] ?? [];
+
+        $savedTargets[$santriKey] = array_merge($existing, [
+            'target_hafalan_juz' => trim($validated['target_hafalan_juz']),
+            'fokus_hafalan_baru' => trim((string) ($validated['fokus_hafalan_baru'] ?? '')),
+            'target_murajaah_juz' => trim($validated['target_murajaah_juz']),
+            'daftar_juz_murajaah' => trim((string) ($validated['daftar_juz_murajaah'] ?? '')),
+            'frekuensi_ulang_murajaah' => (int) ($validated['frekuensi_ulang_murajaah'] ?? 2),
+            'catatan' => trim((string) ($validated['catatan'] ?? '')),
+            'updated_at' => now()->format('d M Y, H:i'),
         ]);
+
+        file_put_contents(
+            $targetStorePath,
+            json_encode($savedTargets, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE)
+        );
 
         return redirect()
             ->route('admin.target')
-            ->with('success', 'Target hafalan baru berhasil disimpan.');
+            ->with('success', 'Target bulanan santri berhasil disimpan.');
     }
 
     public function setoran(Request $request)
@@ -783,30 +902,234 @@ class AdminController extends Controller
 
 
 
+    private function resolveJadwalRelations(?string $kelasNama, ?string $guruNama): array
+    {
+        $kelasId = null;
+        if (!empty($kelasNama) && strtolower(trim($kelasNama)) !== 'semua kelas') {
+            $kelas = \App\Models\KelasTahfizh::where('nama', 'like', '%' . trim($kelasNama) . '%')->first();
+            $kelasId = $kelas?->id;
+        }
+
+        $guruId = null;
+        if (!empty($guruNama) && trim($guruNama) !== '-') {
+            $namaBersih = trim((string) preg_replace('/^(ustadz|ustadzah|ust\.?|bu|pak)\s+/i', '', trim($guruNama)));
+            $guru = \App\Models\GuruProfile::whereHas('user', function ($q) use ($guruNama, $namaBersih) {
+                $q->where('name', 'like', '%' . trim($guruNama) . '%')
+                  ->orWhere('name', 'like', '%' . $namaBersih . '%');
+            })->first();
+            $guruId = $guru?->id;
+        }
+
+        return [$kelasId, $guruId];
+    }
+
+    public function jadwal()
+    {
+        $rawJadwals = \App\Models\Jadwal::with(['kelasTahfizh', 'guruProfile.user'])
+            ->orderBy('id')
+            ->get();
+
+        $jadwals = $rawJadwals->map(function ($j) {
+            return [
+                'id' => $j->id,
+                'hari' => $j->hari,
+                'jam' => $j->jam,
+                'kegiatan' => $j->kegiatan,
+                'kelas' => $j->kelasTahfizh?->nama ?? 'Semua Kelas',
+                'jenis' => $j->jenis,
+                'pengampu' => $j->guruProfile?->user?->name ?? '-',
+                'kanal' => $j->kanal ?? '-',
+            ];
+        });
+
+        $hariMap = [
+            'Sunday' => 'Ahad',
+            'Monday' => 'Senin',
+            'Tuesday' => 'Selasa',
+            'Wednesday' => 'Rabu',
+            'Thursday' => 'Kamis',
+            'Friday' => 'Jumat',
+            'Saturday' => 'Sabtu',
+        ];
+        $hariIni = $hariMap[now()->format('l')] ?? now()->format('l');
+
+        $jadwalHariIniRows = $rawJadwals->filter(function ($j) use ($hariIni) {
+            return strcasecmp(trim((string) $j->hari), $hariIni) === 0;
+        });
+
+        $halaqahHariIni = $jadwalHariIniRows->filter(function ($j) {
+            return stripos((string) $j->jenis, 'halaqah') !== false;
+        })->count();
+
+        $murajaahHariIni = $jadwalHariIniRows->filter(function ($j) {
+            return stripos((string) $j->jenis, 'murajaah') !== false;
+        })->count();
+
+        $agendaUjianCount = $rawJadwals->filter(function ($j) {
+            $teks = strtolower((string) $j->jenis . ' ' . (string) $j->kegiatan);
+            return str_contains($teks, 'ujian') || str_contains($teks, 'tasmi') || str_contains($teks, 'evaluasi');
+        })->count();
+
+        $statsJadwal = [
+            'sesi_pekan_ini' => $rawJadwals->count(),
+            'jadwal_hari_ini' => $jadwalHariIniRows->count(),
+            'halaqah_hari_ini' => $halaqahHariIni,
+            'murajaah_hari_ini' => $murajaahHariIni,
+            'agenda_ujian' => $agendaUjianCount,
+            'hari_ini_label' => $hariIni,
+        ];
+
+        $kelasOptions = \App\Models\KelasTahfizh::orderBy('nama')->pluck('nama');
+        $guruOptions = \App\Models\GuruProfile::with('user')->get()->map(function ($g) {
+            return $g->user?->name;
+        })->filter()->unique()->values();
+
+        $guruList = \App\Models\GuruProfile::with('user')->get()->map(function ($g) {
+            return trim((string) ($g->user?->name ?? ''));
+        })->filter()->unique()->sort()->values();
+
+        return view('admin.jadwal.index', compact('jadwals', 'statsJadwal', 'kelasOptions', 'guruOptions', 'guruList'));
+    }
+
+    public function storeJadwal(\Illuminate\Http\Request $request)
+    {
+        $validated = $request->validate([
+            'kegiatan' => ['required', 'string', 'max:150'],
+            'hari' => ['required', 'string', 'max:30'],
+            'jam' => ['required', 'string', 'max:80'],
+            'jenis' => ['required', 'string', 'max:100'],
+            'kelas' => ['nullable', 'string', 'max:120'],
+            'pengampu' => ['nullable', 'string', 'max:120'],
+            'kanal' => ['nullable', 'string', 'max:120'],
+        ], [
+            'kegiatan.required' => 'Nama kegiatan wajib diisi.',
+            'hari.required' => 'Hari wajib dipilih.',
+            'jam.required' => 'Waktu / jam wajib diisi.',
+            'jenis.required' => 'Jenis kegiatan wajib dipilih.',
+        ]);
+
+        [$kelasId, $guruId] = $this->resolveJadwalRelations($validated['kelas'] ?? null, $validated['pengampu'] ?? null);
+
+        \App\Models\Jadwal::create([
+            'kegiatan' => trim($validated['kegiatan']),
+            'hari' => trim($validated['hari']),
+            'jam' => trim($validated['jam']),
+            'jenis' => trim($validated['jenis']),
+            'kelas_tahfizh_id' => $kelasId,
+            'guru_profile_id' => $guruId,
+            'kanal' => trim((string) ($validated['kanal'] ?? '')) ?: 'Online / Halaqah',
+        ]);
+
+        return redirect()->route('admin.jadwal')->with('success', 'Jadwal kegiatan berhasil ditambahkan.');
+    }
+
+    public function updateJadwal(\Illuminate\Http\Request $request, \App\Models\Jadwal $jadwal)
+    {
+        $validated = $request->validate([
+            'kegiatan' => ['required', 'string', 'max:150'],
+            'hari' => ['required', 'string', 'max:30'],
+            'jam' => ['required', 'string', 'max:80'],
+            'jenis' => ['required', 'string', 'max:100'],
+            'kelas' => ['nullable', 'string', 'max:120'],
+            'pengampu' => ['nullable', 'string', 'max:120'],
+            'kanal' => ['nullable', 'string', 'max:120'],
+        ], [
+            'kegiatan.required' => 'Nama kegiatan wajib diisi.',
+            'hari.required' => 'Hari wajib dipilih.',
+            'jam.required' => 'Waktu / jam wajib diisi.',
+            'jenis.required' => 'Jenis kegiatan wajib dipilih.',
+        ]);
+
+        [$kelasId, $guruId] = $this->resolveJadwalRelations($validated['kelas'] ?? null, $validated['pengampu'] ?? null);
+
+        $jadwal->update([
+            'kegiatan' => trim($validated['kegiatan']),
+            'hari' => trim($validated['hari']),
+            'jam' => trim($validated['jam']),
+            'jenis' => trim($validated['jenis']),
+            'kelas_tahfizh_id' => $kelasId,
+            'guru_profile_id' => $guruId,
+            'kanal' => trim((string) ($validated['kanal'] ?? '')) ?: 'Online / Halaqah',
+        ]);
+
+        return redirect()->route('admin.jadwal')->with('success', 'Jadwal kegiatan berhasil diperbarui.');
+    }
+
+    public function destroyJadwal(\App\Models\Jadwal $jadwal)
+    {
+        $jadwal->delete();
+        return redirect()->route('admin.jadwal')->with('success', 'Jadwal kegiatan berhasil dihapus.');
+    }
+
     public function murajaah()
     {
-        $murajaahs = Murajaah::with([
+        $murajaahQuery = \App\Models\Murajaah::with([
             'santriProfile.user',
             'santriProfile.kelasTahfizh',
             'guruProfile.user',
-        ])
-            ->latest('waktu_murajaah')
+        ]);
+
+        $murajaahs = $murajaahQuery
+            ->orderByDesc('waktu_murajaah')
             ->get()
-            ->map(function ($m) {
+            ->map(function ($item) {
+                $santri = $item->santriProfile;
+                $guru = $item->guruProfile;
+
                 return [
-                    'santri' => $m->santriProfile?->user?->name ?? 'Santri',
-                    'kelas' => $m->santriProfile?->kelasTahfizh?->nama ?? '-',
-                    'waktu' => $m->waktu_murajaah?->format('d M Y, H:i') . ' WIB',
-                    'materi' => $m->materi,
-                    'cakupan' => $m->cakupan,
-                    'metode' => $m->metode,
-                    'penyimak' => $m->guruProfile?->user?->name ?? '-',
-                    'tingkat' => $m->tingkat,
-                    'catatan' => $m->catatan ?? '-',
+                    'santri' => data_get($santri, 'user.name')
+                        ?? $santri?->nama
+                        ?? 'Santri',
+                    'kelas' => data_get($santri, 'kelasTahfizh.nama')
+                        ?? '-',
+                    'waktu' => $item->waktu_murajaah
+                        ? $item->waktu_murajaah->translatedFormat('d M Y, H:i')
+                        : '-',
+                    'materi' => $item->materi,
+                    'cakupan' => $item->cakupan ?? '-',
+                    'metode' => $item->metode,
+                    'penyimak' => data_get($guru, 'user.name')
+                        ?? 'Mandiri',
+                    'tingkat' => $item->tingkat,
+                    'catatan' => $item->catatan ?? '-',
                 ];
             });
 
-        return view('admin.murajaah.index', compact('murajaahs'));
+        $awalPekan = now()->startOfWeek();
+        $akhirPekan = now()->endOfWeek();
+
+        $totalSantri = \App\Models\SantriProfile::count();
+
+        $santriAktifPekan = \App\Models\Murajaah::whereBetween(
+            'waktu_murajaah',
+            [$awalPekan, $akhirPekan]
+        )->distinct()->count('santri_profile_id');
+
+        $statsMurajaah = [
+            'hari_ini' => \App\Models\Murajaah::whereDate(
+                'waktu_murajaah',
+                today()
+            )->count(),
+
+            'sangat_lancar' => \App\Models\Murajaah::where(
+                'tingkat',
+                'Sangat Lancar'
+            )->count(),
+
+            'perlu_diulang' => \App\Models\Murajaah::where(
+                'tingkat',
+                'Perlu Ulang'
+            )->count(),
+
+            'konsistensi_pekan' => $totalSantri > 0
+                ? (int) round(($santriAktifPekan / $totalSantri) * 100)
+                : 0,
+        ];
+
+        return view('admin.murajaah.index', compact(
+            'murajaahs',
+            'statsMurajaah'
+        ));
     }
 
     public function storeMurajaah(Request $request)
@@ -847,25 +1170,6 @@ class AdminController extends Controller
             ->with('success', 'Sesi murajaah berhasil dicatat.');
     }
 
-    public function jadwal()
-    {
-        $jadwals = Jadwal::with(['kelasTahfizh', 'guruProfile.user'])
-            ->orderBy('id')
-            ->get()
-            ->map(function ($j) {
-                return [
-                    'hari' => $j->hari,
-                    'jam' => $j->jam,
-                    'kegiatan' => $j->kegiatan,
-                    'kelas' => $j->kelasTahfizh?->nama ?? 'Semua Kelas',
-                    'jenis' => $j->jenis,
-                    'pengampu' => $j->guruProfile?->user?->name ?? '-',
-                    'kanal' => $j->kanal ?? '-',
-                ];
-            });
-
-        return view('admin.jadwal.index', compact('jadwals'));
-    }
 
     public function laporan()
     {

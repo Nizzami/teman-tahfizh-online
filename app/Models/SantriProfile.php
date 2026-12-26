@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class SantriProfile extends Model
 {
     protected $fillable = [
-        'user_id', 'nis', 'gender', 'no_hp', 'kelas_tahfizh_id', 'guru_profile_id',
+        'user_id', 'nis', 'foto', 'gender', 'no_hp', 'kelas_tahfizh_id', 'guru_profile_id',
         'capaian_label', 'capaian_persen', 'status',
     ];
 

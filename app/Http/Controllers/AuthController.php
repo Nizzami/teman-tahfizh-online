@@ -104,33 +104,49 @@ class AuthController extends Controller
 
     protected function resolveRedirectTarget($user, Request $request): string
     {
-        $role = '';
-        if ($user && Schema::hasColumn($user->getTable(), 'role')) {
-            $role = strtolower((string) $user->role);
-        } elseif ($user && isset($user->role)) {
-            $role = strtolower((string) $user->role);
+        $role = strtolower(trim((string) ($user->role ?? '')));
+
+        if ($role === 'admin') {
+            $request->session()->put([
+                'admin_logged_in' => true,
+                'admin_user_id' => $user->id,
+                'admin_name' => $user->name ?? 'Admin',
+            ]);
+
+            return route('admin.dashboard');
         }
 
-        $email = strtolower((string) ($user->email ?? ''));
-
-        if (
-            in_array($role, ['guru', 'musyrif', 'ustadz', 'ustadzah', 'teacher'], true)
-            || str_contains($email, 'guru')
-            || $email === 'nizam@temantahfizh.id'
-        ) {
+        if (in_array($role, ['guru', 'musyrif', 'ustadz', 'ustadzah', 'teacher'], true)) {
             $request->session()->put([
                 'guru_logged_in' => true,
                 'guru_user_id' => $user->id,
-                'guru_name' => $user->name ?? 'Guru / Musyrif',
+                'guru_name' => $user->name ?? 'Guru',
             ]);
 
             return route('guru.dashboard');
         }
 
-        $request->session()->put([
-            'admin_name' => $user->name ?? 'Admin',
-        ]);
+        if ($role === 'santri') {
+            $profil = \App\Models\SantriProfile::where('user_id', $user->id)->first();
 
-        return route('admin.dashboard');
+            if (!$profil) {
+                Auth::logout();
+
+                return route('login');
+            }
+
+            $request->session()->put([
+                'santri_logged_in' => true,
+                'santri_user_id' => $user->id,
+                'santri_profile_id' => $profil->id,
+                'santri_name' => $user->name ?? 'Santri',
+            ]);
+
+            return route('santri.dashboard');
+        }
+
+        Auth::logout();
+
+        return route('login');
     }
 }

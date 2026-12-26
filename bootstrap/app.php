@@ -13,6 +13,7 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->alias([
             'guru.auth' => \App\Http\Middleware\EnsureGuruLoggedIn::class,
+            'santri.auth' => \App\Http\Middleware\EnsureSantriLoggedIn::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

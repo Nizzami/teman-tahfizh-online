@@ -111,15 +111,26 @@
             <p class="text-xs text-slate-500 mt-0.5">Jadwal penyimakan & evaluasi</p>
 
             <div class="mt-4 space-y-3">
-                <div class="rounded-xl bg-slate-50 border border-slate-200/70 p-3">
-                    <p class="text-xs font-bold text-navy-900">07.30 – 09.00 WIB</p>
-                    <p class="text-xs text-slate-600 mt-0.5">Sesi Ziyadah & Tasmi' Hafalan Baru</p>
-                </div>
-                <div class="rounded-xl bg-slate-50 border border-slate-200/70 p-3">
-                    <p class="text-xs font-bold text-navy-900">16.00 – 17.30 WIB</p>
-                    <p class="text-xs text-slate-600 mt-0.5">Sesi Murajaah Juz Pekanan & Tahsin</p>
-                </div>
-            </div>
+    @forelse ($agendaGuru as $item)
+        <div class="rounded-xl bg-slate-50 border border-slate-200/70 p-3">
+            <p class="text-xs font-bold text-navy-900">
+                {{ $item['jam'] }}
+            </p>
+            <p class="text-xs text-slate-600 mt-0.5">
+                {{ $item['kegiatan'] }}
+            </p>
+            <p class="text-xs text-slate-400 mt-1">
+                {{ $item['kelas'] }} &bull; {{ $item['jenis'] }}
+            </p>
+        </div>
+    @empty
+        <div class="rounded-xl bg-slate-50 border border-slate-200/70 p-3">
+            <p class="text-xs text-slate-500">
+                Tidak ada agenda halaqah hari ini.
+            </p>
+        </div>
+    @endforelse
+</div>
         </div>
 
         <a href="{{ route('guru.target') }}"

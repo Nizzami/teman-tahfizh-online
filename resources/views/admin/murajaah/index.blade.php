@@ -26,25 +26,25 @@
     <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div class="bg-white border border-slate-200/80 rounded-2xl p-5">
             <p class="text-xs font-semibold uppercase tracking-wider text-slate-400">Murajaah Hari Ini</p>
-            <p class="text-2xl font-bold text-navy-900 mt-2">72</p>
+            <p class="text-2xl font-bold text-navy-900 mt-2">{{ $statsMurajaah['hari_ini'] ?? 0 }}</p>
             <p class="text-xs text-emerald-600 font-medium mt-1">Sesi mandiri &amp; disimak</p>
         </div>
 
         <div class="bg-white border border-slate-200/80 rounded-2xl p-5">
             <p class="text-xs font-semibold uppercase tracking-wider text-slate-400">Sangat Lancar</p>
-            <p class="text-2xl font-bold text-emerald-600 mt-2">54</p>
+            <p class="text-2xl font-bold text-emerald-600 mt-2">{{ $statsMurajaah['sangat_lancar'] ?? 0 }}</p>
             <p class="text-xs text-slate-500 mt-1">75% minim koreksi</p>
         </div>
 
         <div class="bg-white border border-slate-200/80 rounded-2xl p-5">
             <p class="text-xs font-semibold uppercase tracking-wider text-slate-400">Perlu Diulang</p>
-            <p class="text-2xl font-bold text-navy-900 mt-2">18</p>
+            <p class="text-2xl font-bold text-navy-900 mt-2">{{ $statsMurajaah['perlu_diulang'] ?? 0 }}</p>
             <p class="text-xs text-slate-500 mt-1">Butuh pengulangan juz lama</p>
         </div>
 
         <div class="bg-white border border-slate-200/80 rounded-2xl p-5">
             <p class="text-xs font-semibold uppercase tracking-wider text-slate-400">Konsistensi Pekan Ini</p>
-            <p class="text-2xl font-bold text-navy-900 mt-2">89%</p>
+            <p class="text-2xl font-bold text-navy-900 mt-2">{{ $statsMurajaah['konsistensi_pekan'] ?? 0 }}%</p>
             <p class="text-xs text-slate-500 mt-1">Dari jadwal murajaah aktif</p>
         </div>
     </div>

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\GuruProfile;
+use App\Models\Jadwal;
 use App\Models\Murajaah;
 use App\Models\SantriProfile;
 use App\Models\SetoranHafalan;
@@ -148,6 +149,46 @@ public function index(Request $request)
             ];
         });
 
+        $hariMapAgenda = [
+            'Sunday' => 'Ahad',
+            'Monday' => 'Senin',
+            'Tuesday' => 'Selasa',
+            'Wednesday' => 'Rabu',
+            'Thursday' => 'Kamis',
+            'Friday' => 'Jumat',
+            'Saturday' => 'Sabtu',
+        ];
+
+        $hariIniAgenda = $hariMapAgenda[now()->format('l')];
+        $guruProfileAgenda = $request->attributes->get('guru_profile');
+        $agendaGuru = collect();
+
+        if ($guruProfileAgenda) {
+            $kelasIdsAgenda = \App\Models\KelasTahfizh::where(
+                'guru_profile_id',
+                $guruProfileAgenda->id
+            )->pluck('id');
+
+            $agendaGuru = \App\Models\Jadwal::with('kelasTahfizh')
+                ->whereRaw('LOWER(TRIM(hari)) = ?', [strtolower($hariIniAgenda)])
+                ->where(function ($query) use ($guruProfileAgenda, $kelasIdsAgenda) {
+                    $query->where('guru_profile_id', $guruProfileAgenda->id)
+                        ->orWhereIn('kelas_tahfizh_id', $kelasIdsAgenda);
+                })
+                ->orderBy('jam')
+                ->get()
+                ->map(function ($jadwal) {
+                    return [
+                        'hari' => $jadwal->hari,
+                        'jam' => $jadwal->jam,
+                        'kegiatan' => $jadwal->kegiatan,
+                        'kelas' => $jadwal->kelasTahfizh?->nama ?? 'Semua Kelas',
+                        'jenis' => $jadwal->jenis,
+                        'kanal' => $jadwal->kanal ?? '-',
+                    ];
+                });
+        }
+
         $capaianTargetPersen = $progresSantri->count() > 0
             ? (int) round($progresSantri->avg('persen'))
             : 0;
@@ -162,8 +203,126 @@ public function index(Request $request)
             'capaianTargetPersen',
             'kehadiranPersen',
             'progresSantri'
+        , 'agendaGuru'));
+    }
+    public function jadwal(Request $request)
+    {
+        $guruProfile = $request->attributes->get('guru_profile');
+
+        abort_unless($guruProfile, 403, 'Profil guru tidak ditemukan.');
+
+        $santriList = SantriProfile::with(['user', 'kelasTahfizh'])
+            ->where('guru_profile_id', $guruProfile->id)
+            ->orderBy('id')
+            ->get();
+
+        $kelasList = \App\Models\KelasTahfizh::where('guru_profile_id', $guruProfile->id)
+            ->orderBy('nama')
+            ->get();
+
+        $jadwals = Jadwal::with(['kelasTahfizh', 'guruProfile.user'])
+            ->where(function ($query) use ($guruProfile, $kelasList) {
+                $query->where('guru_profile_id', $guruProfile->id)
+                    ->orWhereIn(
+                        'kelas_tahfizh_id',
+                        $kelasList->pluck('id')
+                    );
+            })
+            ->orderBy('hari')
+            ->orderBy('jam')
+            ->get();
+
+        return view('guru.jadwal', compact(
+            'santriList',
+            'kelasList',
+            'jadwals'
         ));
     }
+
+    public function storeJadwal(Request $request)
+    {
+        $guruProfile = $request->attributes->get('guru_profile');
+        abort_unless($guruProfile, 403);
+
+        $validated = $request->validate([
+            'kegiatan' => ['required', 'string', 'max:150'],
+            'hari' => ['required', 'string', 'max:30'],
+            'jam' => ['required', 'string', 'max:80'],
+            'jenis' => ['required', 'in:Halaqah Setoran,Murajaah Bersama,Evaluasi'],
+            'kelas_tahfizh_id' => ['nullable', 'exists:kelas_tahfizh,id'],
+            'kanal' => ['nullable', 'string', 'max:120'],
+        ]);
+
+        if (!empty($validated['kelas_tahfizh_id'])) {
+            $milikGuru = \App\Models\KelasTahfizh::where('id', $validated['kelas_tahfizh_id'])
+                ->where('guru_profile_id', $guruProfile->id)
+                ->exists();
+
+            abort_unless($milikGuru, 403, 'Kelas bukan bagian dari binaan Anda.');
+        }
+
+        Jadwal::create([
+            'kegiatan' => trim($validated['kegiatan']),
+            'hari' => $validated['hari'],
+            'jam' => trim($validated['jam']),
+            'jenis' => $validated['jenis'],
+            'kelas_tahfizh_id' => $validated['kelas_tahfizh_id'] ?? null,
+            'guru_profile_id' => $guruProfile->id,
+            'kanal' => trim($validated['kanal'] ?? '') ?: 'Online / Halaqah',
+        ]);
+
+        return redirect()->route('guru.jadwal')
+            ->with('success', 'Jadwal berhasil ditambahkan.');
+    }
+
+    public function updateJadwal(Request $request, Jadwal $jadwal)
+    {
+        $guruProfile = $request->attributes->get('guru_profile');
+        abort_unless($guruProfile, 403);
+        abort_unless((int) $jadwal->guru_profile_id === (int) $guruProfile->id, 403);
+
+        $validated = $request->validate([
+            'kegiatan' => ['required', 'string', 'max:150'],
+            'hari' => ['required', 'string', 'max:30'],
+            'jam' => ['required', 'string', 'max:80'],
+            'jenis' => ['required', 'in:Halaqah Setoran,Murajaah Bersama,Evaluasi'],
+            'kelas_tahfizh_id' => ['nullable', 'exists:kelas_tahfizh,id'],
+            'kanal' => ['nullable', 'string', 'max:120'],
+        ]);
+
+        if (!empty($validated['kelas_tahfizh_id'])) {
+            $milikGuru = \App\Models\KelasTahfizh::where('id', $validated['kelas_tahfizh_id'])
+                ->where('guru_profile_id', $guruProfile->id)
+                ->exists();
+
+            abort_unless($milikGuru, 403);
+        }
+
+        $jadwal->update([
+            'kegiatan' => trim($validated['kegiatan']),
+            'hari' => $validated['hari'],
+            'jam' => trim($validated['jam']),
+            'jenis' => $validated['jenis'],
+            'kelas_tahfizh_id' => $validated['kelas_tahfizh_id'] ?? null,
+            'kanal' => trim($validated['kanal'] ?? '') ?: 'Online / Halaqah',
+        ]);
+
+        return redirect()->route('guru.jadwal')
+            ->with('success', 'Jadwal berhasil diperbarui.');
+    }
+
+    public function destroyJadwal(Request $request, Jadwal $jadwal)
+    {
+        $guruProfile = $request->attributes->get('guru_profile');
+        abort_unless($guruProfile, 403);
+        abort_unless((int) $jadwal->guru_profile_id === (int) $guruProfile->id, 403);
+
+        $jadwal->delete();
+
+        return redirect()->route('guru.jadwal')
+            ->with('success', 'Jadwal berhasil dihapus.');
+    }    
+
 public function santri()
 {
     $santriList = SantriProfile::with(['user', 'kelasTahfizh', 'setoranHafalans' => fn ($q) => $q->latest('id')])
@@ -283,7 +442,7 @@ public function setoran(Request $request)
                 $rawDate = $item->{$dateCol} ?? $item->created_at;
                 $waktuLabel = $rawDate
                     ? (\Illuminate\Support\Carbon::parse($rawDate)->isToday()
-                        ? 'Hari ini • ' . \Illuminate\Support\Carbon::parse($rawDate)->format('H:i')
+                        ? 'Hari ini â€¢ ' . \Illuminate\Support\Carbon::parse($rawDate)->format('H:i')
                         : \Illuminate\Support\Carbon::parse($rawDate)->translatedFormat('d M Y'))
                     : '-';
 
@@ -322,7 +481,7 @@ public function storeSetoran(Request $request)
         $ayatAwal = 1;
         $ayatAkhir = 1;
         if (!empty($validated['rentang_ayat'])) {
-            $normalized = str_replace(['–', '—', 's.d.', 'sd', 'sampai'], '-', $validated['rentang_ayat']);
+            $normalized = str_replace(['â€“', 'â€”', 's.d.', 'sd', 'sampai'], '-', $validated['rentang_ayat']);
             if (preg_match('/(\d+)\s*-\s*(\d+)/', $normalized, $m)) {
                 $ayatAwal = (int) $m[1];
                 $ayatAkhir = (int) $m[2];
@@ -506,7 +665,7 @@ public function murajaah(Request $request)
             $ayatPart = "Ayat {$rentangClean}";
         } elseif ($selectedSurahs->count() > 1) {
             $ayatPart = $totalAyat > 0
-                ? "{$selectedSurahs->count()} surah • {$totalAyat} ayat"
+                ? "{$selectedSurahs->count()} surah â€¢ {$totalAyat} ayat"
                 : "{$selectedSurahs->count()} surah penuh";
         } else {
             $ayatPart = $totalAyat > 0
@@ -514,7 +673,7 @@ public function murajaah(Request $request)
                 : '1 surah penuh';
         }
 
-        $materiGabungan = "{$validated['juz']} • {$surahText} ({$ayatPart})";
+        $materiGabungan = "{$validated['juz']} â€¢ {$surahText} ({$ayatPart})";
 
         $santri = \App\Models\SantriProfile::findOrFail($validated['santri_profile_id']);
         $guruProfileId = $request->session()->get('guru_profile_id')
@@ -549,6 +708,57 @@ public function murajaah(Request $request)
     
     public function dashboard(Request $request)
     {
+
+        $hariMap = [
+            'Sunday' => 'Ahad',
+            'Monday' => 'Senin',
+            'Tuesday' => 'Selasa',
+            'Wednesday' => 'Rabu',
+            'Thursday' => 'Kamis',
+            'Friday' => 'Jumat',
+            'Saturday' => 'Sabtu',
+        ];
+        $hariIniGuru = $hariMap[now()->format('l')] ?? now()->format('l');
+        $userId = auth()->id();
+        $guruProfile = \App\Models\GuruProfile::where('user_id', $userId)->first();
+        $kelasIdsGuru = \App\Models\KelasTahfizh::where('guru_profile_id', $guruProfile?->id)->pluck('id');
+
+        $allJadwals = \App\Models\Jadwal::with(['kelasTahfizh', 'guruProfile.user'])
+            ->orderBy('id')
+            ->get();
+
+        $jadwalGuru = $allJadwals->filter(function ($j) use ($guruProfile, $kelasIdsGuru) {
+            if ($guruProfile && (int) $j->guru_profile_id === (int) $guruProfile->id) {
+                return true;
+            }
+            if ($j->kelas_tahfizh_id && $kelasIdsGuru->contains((int) $j->kelas_tahfizh_id)) {
+                return true;
+            }
+            return false;
+        });
+
+        // Jika tidak ada jadwal yang diikat spesifik ke guru/kelas ini, tampilkan semua jadwal agar tetap terlihat saat uji coba
+        $sumberJadwal = $jadwalGuru->isNotEmpty() ? $jadwalGuru : $allJadwals;
+
+        $agendaHariIni = $sumberJadwal->filter(function ($j) use ($hariIniGuru) {
+            return strcasecmp(trim((string) $j->hari), $hariIniGuru) === 0;
+        })->values();
+
+        $agendaGuru = [
+            'hari_ini' => $hariIniGuru,
+            'items' => ($agendaHariIni->isNotEmpty() ? $agendaHariIni : $sumberJadwal)->map(function ($j) {
+                return [
+                    'hari' => $j->hari,
+                    'jam' => $j->jam,
+                    'kegiatan' => $j->kegiatan,
+                    'kelas' => $j->kelasTahfizh?->nama ?? 'Semua Kelas',
+                    'jenis' => $j->jenis,
+                    'kanal' => $j->kanal ?? '-',
+                ];
+            })->values()->all(),
+            'is_fallback_hari' => $agendaHariIni->isEmpty() && $sumberJadwal->isNotEmpty(),
+        ];
+
         return $this->index($request);
     }
 
@@ -632,7 +842,7 @@ public function murajaah(Request $request)
             $custom = $savedTargets[(string) $s->id] ?? [];
 
             $targetHafalanJuz = $custom['target_hafalan_juz'] ?? '2 Juz';
-            $fokusHafalanBaru = $custom['fokus_hafalan_baru'] ?? ($s->capaian_label ?? 'Juz 29–30');
+            $fokusHafalanBaru = $custom['fokus_hafalan_baru'] ?? ($s->capaian_label ?? 'Juz 29â€“30');
             $targetMurajaahJuz = $custom['target_murajaah_juz'] ?? '5 Juz';
             $daftarJuzMurajaah = $custom['daftar_juz_murajaah'] ?? 'Juz 30, Juz 29, Juz 28, Juz 27, Juz 26';
             $frekuensiUlang = (int) ($custom['frekuensi_ulang_murajaah'] ?? 3);

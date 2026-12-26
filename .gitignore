@@ -25,3 +25,13 @@ _ide_helper.php
 Homestead.json
 Homestead.yaml
 Thumbs.db
+
+# Local backups and temporary files
+/backup/
+*.bak
+*.bak-*
+
+# Local backups and temporary files
+/backup/
+*.bak
+*.bak-*

@@ -30,6 +30,10 @@ Route::prefix('admin')->name('admin.')->controller(AdminController::class)->grou
         Route::delete('/kelas-tahfizh/{kelas}', 'destroyKelas')->name('kelas.destroy');
         Route::post('/kelas-tahfizh/{kelas}/santri', 'syncSantriKelas')->name('kelas.santri');
     Route::get('/data-alquran', 'alquran')->name('alquran');
+    Route::get('/jadwal', 'jadwal')->name('jadwal');
+    Route::post('/jadwal', 'storeJadwal')->name('jadwal.store');
+    Route::put('/jadwal/{jadwal}', 'updateJadwal')->name('jadwal.update');
+    Route::delete('/jadwal/{jadwal}', 'destroyJadwal')->name('jadwal.destroy');
     Route::get('/target-hafalan', 'target')->name('target');
     Route::post('/target-hafalan', 'storeTarget')->name('target.store');
     Route::get('/setoran-hafalan', 'setoran')->name('setoran');
@@ -37,8 +41,6 @@ Route::prefix('admin')->name('admin.')->controller(AdminController::class)->grou
     Route::post('/setoran-hafalan', 'storeSetoran')->name('setoran.store');
     Route::get('/murajaah', 'murajaah')->name('murajaah');
     Route::post('/murajaah', 'storeMurajaah')->name('murajaah.store');
-    Route::post('/murajaah', 'storeMurajaah')->name('murajaah.store');
-    Route::get('/jadwal', 'jadwal')->name('jadwal');
     Route::get('/laporan', 'laporan')->name('laporan');
     Route::get('/pengaturan', 'pengaturan')->name('pengaturan');
 });
@@ -51,10 +53,28 @@ Route::prefix('guru')->name('guru.')->middleware('guru.auth')->controller(\App\H
     Route::post('/setoran-hafalan', 'storeSetoran')->name('setoran.store');
     Route::get('/murajaah', 'murajaah')->name('murajaah');
     Route::post('/murajaah', 'storeMurajaah')->name('murajaah.store');
+    Route::get('/jadwal', 'jadwal')->name('jadwal');
+    Route::post('/jadwal', 'storeJadwal')->name('jadwal.store');
+    Route::put('/jadwal/{jadwal}', 'updateJadwal')->name('jadwal.update');
+    Route::delete('/jadwal/{jadwal}', 'destroyJadwal')->name('jadwal.destroy');
+    Route::post('/jadwal', 'storeJadwal')->name('jadwal.store');
+    Route::put('/jadwal/{jadwal}', 'updateJadwal')->name('jadwal.update');
+    Route::delete('/jadwal/{jadwal}', 'destroyJadwal')->name('jadwal.destroy');
     Route::get('/target-hafalan', 'target')->name('target');
     Route::post('/target-hafalan', 'storeTarget')->name('target.store');
 });
 
+
+// Halaman Santri
+Route::prefix('santri')->name('santri.')->middleware('santri.auth')->controller(\App\Http\Controllers\SantriController::class)->group(function () {
+    Route::get('/', 'dashboard')->name('dashboard');
+    Route::get('/hafalan', 'hafalan')->name('hafalan');
+    Route::get('/murajaah', 'murajaah')->name('murajaah');
+    Route::get('/jadwal', 'jadwal')->name('jadwal');
+    Route::get('/profil', 'profil')->name('profil');
+    Route::post('/profil/foto', 'updateFoto')->name('profil.foto');
+    Route::post('/profil/foto', 'updateFoto')->name('profil.foto');
+});
 Route::get('/admin/dashboard/santri-aktif', [\App\Http\Controllers\AdminController::class, 'realtimeSantriAktif'])->name('admin.dashboard.santri-aktif');
 
 Route::get('/admin/dashboard/guru-musyrif', [\App\Http\Controllers\AdminController::class, 'realtimeGuruMusyrif'])->name('admin.dashboard.guru-musyrif');
